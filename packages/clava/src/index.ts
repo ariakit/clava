@@ -147,6 +147,92 @@ interface RecipeWithMeta {
 
 const EMPTY_DEFAULTS: Record<string, unknown> = {};
 
+// Each recipe keeps at most this many results. A full cache starts over, so
+// props that change on every call, such as a new class each time, cannot grow
+// it without bound.
+const MAX_CACHED_RESULTS = 500;
+
+// Map keys treat `-0` and `0` as the same key, so a `-0` value uses this step.
+const NEGATIVE_ZERO_STEP = Symbol("negative zero");
+
+/**
+ * A node of a recipe's result cache. A cached call is a path from the root:
+ * the index of each prop that the call passes, followed by its value. The node
+ * at the end of the path holds the result.
+ */
+interface ResultCacheNode<T> {
+  next: Map<unknown, ResultCacheNode<T>> | undefined;
+  result: T | undefined;
+}
+
+function createResultCacheNode<T>(): ResultCacheNode<T> {
+  return { next: undefined, result: undefined };
+}
+
+/**
+ * Returns whether a prop value can be a step of a result cache path. Objects
+ * and functions can't, because a caller can change them after the call and the
+ * cache would keep them alive.
+ */
+function isCacheableValue(value: unknown) {
+  const type = typeof value;
+  if (type === "object") {
+    return value === null;
+  }
+  return type !== "function" && type !== "symbol";
+}
+
+/**
+ * Returns the child of `node` for `step`, or `undefined` when there is none.
+ * When `create` is true, adds a missing child.
+ */
+function followResultCacheStep<T>(
+  node: ResultCacheNode<T> | undefined,
+  step: unknown,
+  create: boolean,
+) {
+  if (!node) return;
+  const key = Object.is(step, -0) ? NEGATIVE_ZERO_STEP : step;
+  let child = node.next?.get(key);
+  if (child || !create) {
+    return child;
+  }
+  child = createResultCacheNode<T>();
+  node.next ??= new Map();
+  node.next.set(key, child);
+  return child;
+}
+
+/**
+ * Follows the result cache steps for the `style` prop, which comes last in a
+ * path. A primitive style adds one step. A style object adds two for each
+ * entry, its name and value, in the same order as `htmlObjStyleToStyleValue`
+ * reads them. So a style object path can't end where a primitive style path
+ * ends. Returns `null` when the value can't be part of a path.
+ */
+function followResultCacheStyleSteps<T>(
+  node: ResultCacheNode<T> | undefined,
+  style: unknown,
+  create: boolean,
+) {
+  if (typeof style !== "object" || style === null) {
+    if (!isCacheableValue(style)) return null;
+    return followResultCacheStep(node, style, create);
+  }
+  let styleNode = node;
+  for (const name in style) {
+    if (!hasOwn(style, name)) continue;
+    const value = (style as Record<string, unknown>)[name];
+    if (!isCacheableValue(value)) return null;
+    styleNode = followResultCacheStep(
+      followResultCacheStep(styleNode, name, create),
+      value,
+      create,
+    );
+  }
+  return styleNode;
+}
+
 // Prune shared recipes before compiling their parent's compute path. Keeping
 // the first path preserves its overrides and factory transform boundaries.
 function deduplicateExtensions(
@@ -2019,6 +2105,9 @@ export function create(params: CreateParams = {}) {
         className: string;
         style: StyleValue;
         variants: Record<string, unknown>;
+        // Whether this result was made for the result cache, so callers can
+        // share it.
+        cached: boolean;
       } => {
         const propsRecord = props as Record<string, unknown>;
 
@@ -2098,7 +2187,132 @@ export function create(params: CreateParams = {}) {
           className: transformClass(clsx(allClasses)),
           style,
           variants,
+          cached: false,
         };
+      };
+
+      // The output depends only on the props that `computeResult` reads, since
+      // the README requires callbacks and `transformClass` to be pure. So
+      // results are cached by those props when their values are primitives or
+      // `style` is an object of primitives. Callers get shared results: the
+      // modes copy the style object before they return it.
+      type ComputedResult = ReturnType<typeof computeResult>;
+      // The props that `computeResult` reads, in cache path order, except
+      // `style`. It comes last, after the index `resultPropKeysLength`, because
+      // a style object adds a step for each entry. A variant with the name of
+      // one of these props takes the place of that prop, so each prop is read
+      // once.
+      const resultPropKeys: string[] = [];
+      for (const key of variantKeys) {
+        if (key === "class") continue;
+        if (key === "className") continue;
+        if (key === "style") continue;
+        resultPropKeys.push(key);
+      }
+      resultPropKeys.push("class", "className");
+      const resultPropKeysLength = resultPropKeys.length;
+      // A variant named `style` receives the style object itself, and its
+      // callback can read more than the entries that a path holds.
+      const hasStyleVariant = variantKeys.includes("style");
+      let resultCache = createResultCacheNode<ComputedResult>();
+      let resultCacheSize = 0;
+
+      // Follows the cache path for the props in `source`, so lookups and stores
+      // take the same steps. When `read` is given, also copies each prop into
+      // it. Returns `null` when a value can't be part of a path.
+      const followResultPath = (
+        source: Record<string, unknown>,
+        read: Record<string, unknown> | null,
+        create: boolean,
+      ) => {
+        let node: ResultCacheNode<ComputedResult> | null | undefined =
+          resultCache;
+        for (let i = 0; i < resultPropKeysLength; i++) {
+          const name = resultPropKeys[i];
+          if (!hasOwn(source, name)) continue;
+          const value = source[name];
+          if (read) {
+            read[name] = value;
+          }
+          if (node === null) continue;
+          if (!isCacheableValue(value)) {
+            node = null;
+            continue;
+          }
+          node = followResultCacheStep(
+            followResultCacheStep(node, i, create),
+            value,
+            create,
+          );
+        }
+        if (!hasOwn(source, "style")) {
+          return node;
+        }
+        const style = source.style;
+        if (read) {
+          read.style = style;
+        }
+        if (node === null) return null;
+        // A style object skips the cache when a variant named `style` reads it.
+        if (hasStyleVariant && typeof style === "object" && style !== null) {
+          return null;
+        }
+        return followResultCacheStyleSteps(
+          followResultCacheStep(node, resultPropKeysLength, create),
+          style,
+          create,
+        );
+      };
+
+      // Resolves the props in `read`, which a cache lookup did not find, and
+      // stores the result at the end of their path.
+      const storeResult = (read: Record<string, unknown>) => {
+        // A style getter can return another value when read again, so read the
+        // style object once more, and take both the path and the result from
+        // this copy. Like `computeResult`, ignore a style that `read` inherits.
+        const style = getOwn(read, "style");
+        if (typeof style === "object" && style !== null) {
+          read.style = { ...style };
+        }
+        const result = computeResult(read as RecipeProps<MergedVariants>);
+        // The compute loop deletes style keys when a callback changes a
+        // variant, which makes the object slow to copy. A new object keeps the
+        // copy on each cache hit fast.
+        result.style = { ...result.style };
+        result.cached = true;
+        if (resultCacheSize >= MAX_CACHED_RESULTS) {
+          resultCache = createResultCacheNode();
+          resultCacheSize = 0;
+        }
+        // Counted before the path exists, so the nodes of a path that gets no
+        // result still lead to a new cache.
+        resultCacheSize++;
+        const node = followResultPath(read, null, true);
+        // Only a style entry getter that returns a value that can't be cached
+        // when read again can leave no node here.
+        if (node) {
+          node.result = result;
+        }
+        return result;
+      };
+
+      const getResult = (
+        props: RecipeProps<MergedVariants> = EMPTY_DEFAULTS as RecipeProps<MergedVariants>,
+      ) => {
+        // Each prop is read once into this object, so an accessor prop can't
+        // make a result differ from the path that stores it.
+        const read: Record<string, unknown> = {};
+        const node = followResultPath(props, read, false);
+        if (node === null) {
+          return computeResult(read as RecipeProps<MergedVariants>);
+        }
+        return node?.result ?? storeResult(read);
+      };
+
+      // Returns a style that the caller can change. Cached results are shared,
+      // so their style is copied.
+      const getOwnStyle = (result: ComputedResult) => {
+        return result.cached ? { ...result.style } : result.style;
       };
 
       // Adds the debug attribute to a mode result. Call only when `debug` is
@@ -2160,7 +2374,7 @@ export function create(params: CreateParams = {}) {
 
       // Shared closures across the default and modal recipes.
       const classFn = (props: RecipeProps<MergedVariants> = {}) => {
-        return computeResult(props).className;
+        return getResult(props).className;
       };
       const meta: RecipeMeta = {
         identity,
@@ -2198,21 +2412,23 @@ export function create(params: CreateParams = {}) {
 
       // Default recipe
       const defaultRecipe = ((props: RecipeProps<MergedVariants> = {}) => {
-        const { className, style, variants } = computeResult(props);
-        const result = { class: className, style };
+        const computed = getResult(props);
+        const { className, variants } = computed;
+        const result = { class: className, style: getOwnStyle(computed) };
         if (debug) {
           setDebugAttribute(result, props, variants);
         }
         return result;
       }) as Recipe<V, E>;
       initRecipe(defaultRecipe, inputPropsKeys, (props = {}) => {
-        return computeResult(props).style;
+        return getOwnStyle(getResult(props));
       });
 
       // JSX recipe
       const jsxRecipe = ((props: RecipeProps<MergedVariants> = {}) => {
-        const { className, style, variants } = computeResult(props);
-        const result = { className, style };
+        const computed = getResult(props);
+        const { className, variants } = computed;
+        const result = { className, style: getOwnStyle(computed) };
         if (debug) {
           setDebugAttribute(result, props, variants);
         }
@@ -2221,12 +2437,12 @@ export function create(params: CreateParams = {}) {
       initRecipe(
         jsxRecipe,
         ["className", "style", ...variantKeys],
-        (props = {}) => computeResult(props).style,
+        (props = {}) => getOwnStyle(getResult(props)),
       );
 
       // HTML recipe
       const htmlRecipe = ((props: RecipeProps<MergedVariants> = {}) => {
-        const { className, style, variants } = computeResult(props);
+        const { className, style, variants } = getResult(props);
         const result = {
           class: className,
           style: styleValueToHTMLStyle(style),
@@ -2237,12 +2453,12 @@ export function create(params: CreateParams = {}) {
         return result;
       }) as ModalRecipe<MergedVariants, HTMLProps>;
       initRecipe(htmlRecipe, ["class", "style", ...variantKeys], (props = {}) =>
-        styleValueToHTMLStyle(computeResult(props).style),
+        styleValueToHTMLStyle(getResult(props).style),
       );
 
       // HTMLObj recipe
       const htmlObjRecipe = ((props: RecipeProps<MergedVariants> = {}) => {
-        const { className, style, variants } = computeResult(props);
+        const { className, style, variants } = getResult(props);
         const result = {
           class: className,
           style: styleValueToHTMLObjStyle(style),
@@ -2255,7 +2471,7 @@ export function create(params: CreateParams = {}) {
       initRecipe(
         htmlObjRecipe,
         ["class", "style", ...variantKeys],
-        (props = {}) => styleValueToHTMLObjStyle(computeResult(props).style),
+        (props = {}) => styleValueToHTMLObjStyle(getResult(props).style),
       );
 
       defaultRecipe.jsx = jsxRecipe;

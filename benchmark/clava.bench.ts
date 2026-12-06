@@ -87,8 +87,9 @@ const fieldConfig = {
 } as const;
 
 const button = cv(buttonConfig);
-// Same config as `button` plus cross-variant conditions, so the delta against
-// "resolve recipe props" is the cost of a refine chain that does work.
+// Same config as `button` plus cross-variant conditions, so the delta between
+// the uncached cases of the two recipes is the cost of a refine chain that
+// does work.
 const refinedButton = cv({
   ...buttonConfig,
   refine: ({ variants, addClass, addStyle }) => {
@@ -100,8 +101,9 @@ const refinedButton = cv({
     }
   },
 });
-// Same config again with a refine that contributes nothing, which separates
-// the fixed cost of running the chain from the work the callback does.
+// Same config again with a refine that contributes nothing. Its uncached case
+// separates the fixed cost of running the chain from the work the callback
+// does.
 const inertRefinedButton = cv({
   ...buttonConfig,
   refine: () => {},
@@ -188,8 +190,15 @@ const inheritedRefineExtend = cv({
 });
 
 // Leaves `intent` unset so the computed default and `setVariants` both change a
-// variant and enter the re-run path.
+// variant and enter the re-run path when the recipe resolves these props.
 const refineProps = { size: "lg", disabled: true } as const;
+
+// Most cases pass the same props on every call, so after warmup they return a
+// cached result. Each of them has an "uncached" counterpart that passes a class
+// array, which can't be part of a cache path, so it resolves the variants on
+// every call.
+const uncachedClass = ["uncached"];
+const uncachedRefineProps = { ...refineProps, class: uncachedClass };
 
 const splitPropsInput = {
   id: "save",
@@ -226,6 +235,39 @@ describe("cv", () => {
     }).run(options);
   });
 
+  test("resolve uncached recipe props", async ({ bench }) => {
+    await bench("resolve uncached recipe props", () => {
+      consume(
+        button({
+          size: "lg",
+          intent: "danger",
+          disabled: true,
+          class: uncachedClass,
+          style: { marginTop: 4 },
+        }),
+      );
+    }).run(options);
+  });
+
+  // Each call passes a new class, so no call finds a cached result. Unlike the
+  // uncached cases, each call also stores its result, so this measures the
+  // full cost of a cache miss.
+  test("resolve recipe props with a new class each call", async ({ bench }) => {
+    let count = 0;
+    await bench("resolve recipe props with a new class each call", () => {
+      count++;
+      consume(
+        button({
+          size: "lg",
+          intent: "danger",
+          disabled: true,
+          className: `custom-${count}`,
+          style: { marginTop: 4 },
+        }),
+      );
+    }).run(options);
+  });
+
   test("resolve refined recipe props", async ({ bench }) => {
     await bench("resolve refined recipe props", () => {
       consume(
@@ -234,6 +276,20 @@ describe("cv", () => {
           intent: "danger",
           disabled: true,
           className: "custom",
+          style: { marginTop: 4 },
+        }),
+      );
+    }).run(options);
+  });
+
+  test("resolve uncached refined recipe props", async ({ bench }) => {
+    await bench("resolve uncached refined recipe props", () => {
+      consume(
+        refinedButton({
+          size: "lg",
+          intent: "danger",
+          disabled: true,
+          class: uncachedClass,
           style: { marginTop: 4 },
         }),
       );
@@ -254,12 +310,39 @@ describe("cv", () => {
     }).run(options);
   });
 
+  test("resolve uncached recipe props with inert refine", async ({ bench }) => {
+    await bench("resolve uncached recipe props with inert refine", () => {
+      consume(
+        inertRefinedButton({
+          size: "lg",
+          intent: "danger",
+          disabled: true,
+          class: uncachedClass,
+          style: { marginTop: 4 },
+        }),
+      );
+    }).run(options);
+  });
+
   test("resolve html props from string style", async ({ bench }) => {
     await bench("resolve html props from string style", () => {
       consume(
         button.html({
           size: "sm",
           intent: "neutral",
+          style: "margin-top: 4px; --accent-color: blue;",
+        }),
+      );
+    }).run(options);
+  });
+
+  test("resolve uncached html props from string style", async ({ bench }) => {
+    await bench("resolve uncached html props from string style", () => {
+      consume(
+        button.html({
+          size: "sm",
+          intent: "neutral",
+          class: uncachedClass,
           style: "margin-top: 4px; --accent-color: blue;",
         }),
       );
@@ -280,9 +363,31 @@ describe("cv", () => {
     }).run(options);
   });
 
+  test("resolve uncached extended function variant props", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended function variant props", () => {
+      consume(
+        toolbarButton({
+          size: "lg",
+          intent: "danger",
+          active: true,
+          class: uncachedClass,
+          style: { marginInlineStart: 4 },
+        }),
+      );
+    }).run(options);
+  });
+
   test("resolve extended props without refine", async ({ bench }) => {
     await bench("resolve extended props without refine", () => {
       consume(plainExtend(refineProps));
+    }).run(options);
+  });
+
+  test("resolve uncached extended props without refine", async ({ bench }) => {
+    await bench("resolve uncached extended props without refine", () => {
+      consume(plainExtend(uncachedRefineProps));
     }).run(options);
   });
 
@@ -292,9 +397,25 @@ describe("cv", () => {
     }).run(options);
   });
 
+  test("resolve uncached extended props with inert refine", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended props with inert refine", () => {
+      consume(inertRefineExtend(uncachedRefineProps));
+    }).run(options);
+  });
+
   test("resolve extended props with refine setVariants", async ({ bench }) => {
     await bench("resolve extended props with refine setVariants", () => {
       consume(setVariantsRefineExtend(refineProps));
+    }).run(options);
+  });
+
+  test("resolve uncached extended props with refine setVariants", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended props with refine setVariants", () => {
+      consume(setVariantsRefineExtend(uncachedRefineProps));
     }).run(options);
   });
 
@@ -304,9 +425,25 @@ describe("cv", () => {
     }).run(options);
   });
 
+  test("resolve uncached extended props with computed default", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended props with computed default", () => {
+      consume(computedDefaultExtend(uncachedRefineProps));
+    }).run(options);
+  });
+
   test("resolve extended props with inherited refine", async ({ bench }) => {
     await bench("resolve extended props with inherited refine", () => {
       consume(inheritedRefineExtend(refineProps));
+    }).run(options);
+  });
+
+  test("resolve uncached extended props with inherited refine", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended props with inherited refine", () => {
+      consume(inheritedRefineExtend(uncachedRefineProps));
     }).run(options);
   });
 
