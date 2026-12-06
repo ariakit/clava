@@ -2263,8 +2263,8 @@ export function create(params: CreateParams = {}) {
       const storeResult = (read: Record<string, unknown>) => {
         // A style getter can return another value when read again, so read the
         // style object once more, and take both the path and the result from
-        // this copy.
-        const style = read.style;
+        // this copy. Like `computeResult`, ignore a style that `read` inherits.
+        const style = getOwn(read, "style");
         if (typeof style === "object" && style !== null) {
           read.style = { ...style };
         }

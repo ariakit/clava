@@ -172,6 +172,14 @@ test("render ignores class, className, and style inherited from Object.prototype
   expect(recipe()).toEqual({ class: "button", style: {} });
 });
 
+test("render ignores a style object inherited from Object.prototype", () => {
+  proto.style = { color: "red" };
+  const recipe = cv({ class: "button" });
+  expect(recipe({})).toEqual({ class: "button", style: {} });
+  // The second call reads the cached result.
+  expect(recipe({})).toEqual({ class: "button", style: {} });
+});
+
 test("a class-only variant value does not inherit a style", () => {
   // The prototype is polluted before `cv` runs, so the pollution is visible
   // while the variant table is built.
