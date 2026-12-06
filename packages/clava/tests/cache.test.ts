@@ -204,6 +204,22 @@ describe("variant names", () => {
     recipe(Object.defineProperty({}, "style", { enumerable: true, get }));
     expect(get).toHaveBeenCalledTimes(1);
   });
+
+  test("a variant named style receives the style object", () => {
+    const style = vi.fn((value: { color?: string }) =>
+      value.color === "red" ? "red" : "other",
+    );
+    const recipe = cv({ variants: { style } });
+    // A non-enumerable entry is not part of a cache path, but the callback
+    // reads it.
+    const value = Object.defineProperty({}, "color", { value: "red" });
+    expect(recipe({ style: value }).class).toBe("red");
+    expect(style.mock.calls[0]?.[0]).toBe(value);
+    // An object with the same enumerable entries doesn't read a cached result.
+    const blue = Object.defineProperty({}, "color", { value: "blue" });
+    expect(recipe({ style: blue }).class).toBe("other");
+    expect(style.mock.lastCall?.[0]).toBe(blue);
+  });
 });
 
 describe("cache size", () => {

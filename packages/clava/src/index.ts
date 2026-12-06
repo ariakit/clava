@@ -2211,6 +2211,9 @@ export function create(params: CreateParams = {}) {
       }
       resultPropKeys.push("class", "className");
       const resultPropKeysLength = resultPropKeys.length;
+      // A variant named `style` receives the style object itself, and its
+      // callback can read more than the entries that a path holds.
+      const hasStyleVariant = variantKeys.includes("style");
       let resultCache = createResultCacheNode<ComputedResult>();
       let resultCacheSize = 0;
 
@@ -2242,20 +2245,23 @@ export function create(params: CreateParams = {}) {
             create,
           );
         }
-        if (hasOwn(source, "style")) {
-          const style = source.style;
-          if (read) {
-            read.style = style;
-          }
-          if (node !== null) {
-            node = followResultCacheStyleSteps(
-              followResultCacheStep(node, resultPropKeysLength, create),
-              style,
-              create,
-            );
-          }
+        if (!hasOwn(source, "style")) {
+          return node;
         }
-        return node;
+        const style = source.style;
+        if (read) {
+          read.style = style;
+        }
+        if (node === null) return null;
+        // A style object skips the cache when a variant named `style` reads it.
+        if (hasStyleVariant && typeof style === "object" && style !== null) {
+          return null;
+        }
+        return followResultCacheStyleSteps(
+          followResultCacheStep(node, resultPropKeysLength, create),
+          style,
+          create,
+        );
       };
 
       // Resolves the props in `read`, which a cache lookup did not find, and
