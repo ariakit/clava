@@ -723,13 +723,13 @@ The package also exports `ClassValue`, `ClassPropValue`, `StyleValue`, `StyleCla
 
 ## Comparison
 
-This table compares Clava with the packages used by the repository's alternative benchmark: `class-variance-authority@0.7.1`, `cva@1.0.0-beta.8`, `tailwind-variants/lite@3.3.1`, and `tailwind-variants@3.3.1`.
+This table compares Clava with the packages used by the repository's alternative benchmark: `class-variance-authority@0.7.1`, `cva@1.0.0-beta.12`, `tailwind-variants/lite@4.1.0`, and `tailwind-variants@4.1.0`.
 
 | Feature                                              | Clava          | CVA v0             | CVA v1 beta        | TV Lite            | TV                 |
 | ---------------------------------------------------- | -------------- | ------------------ | ------------------ | ------------------ | ------------------ |
 | Typed variants and default variants                  | Yes            | Yes                | Yes                | Yes                | Yes                |
 | Boolean shorthand variants                           | Yes            | No                 | No                 | No                 | No                 |
-| Recipe extension or composition                      | `extend`       | No helper          | `compose()`        | `extend`           | `extend`           |
+| Recipe extension or composition                      | `extend`       | No helper          | `composes`         | `extend`           | `extend`           |
 | Cross-variant conditions                             | `refine()`     | `compoundVariants` | `compoundVariants` | `compoundVariants` | `compoundVariants` |
 | Function variant values                              | Yes            | No                 | No                 | No                 | No                 |
 | Computed default variants                            | Yes            | No                 | No                 | No                 | No                 |
@@ -741,33 +741,19 @@ This table compares Clava with the packages used by the repository's alternative
 
 Clava has no built-in Tailwind conflict merging. [`create({ transformClass })`](#create-and-cx) routes every generated class string through a merger such as `tailwind-merge` when you need one.
 
-The `pnpm perf-alternatives` benchmark resolves a composed Tailwind-style button with inherited variants and defaults. It runs in two groups so each group compares equivalent work, since cross-variant conditions cost every library something different. On Node v24.18.0, Vitest reported these results, where higher ops/sec is better.
-
-The first group composes three layers with no cross-variant conditions. `class-variance-authority` has no compose helper, so its build merges the three layers into a single config.
+The `pnpm perf-alternatives` benchmark resolves a Tailwind-style button composed from three layers (surface, interaction, and product) with inherited variants and defaults. This table shows its group with cross-variant conditions at the interaction and product layers, which Clava expresses with `refine` and every other library with `compoundVariants`. `class-variance-authority` has no compose helper, so its build merges the three layers into a single config. On Node v26.14.0, these results are the median of five Vitest runs, computed from mean latency, where higher ops/sec is better.
 
 | Package                          |   Ops/sec | Relative to Clava |
 | -------------------------------- | --------: | ----------------: |
-| `clava@0.6.2`                    | 2,384,411 |             1.00x |
-| `class-variance-authority@0.7.1` | 1,872,892 |      1.27x slower |
-| `tailwind-variants@3.3.1`        | 1,312,965 |      1.82x slower |
-| `tailwind-variants/lite@3.3.1`   | 1,308,798 |      1.82x slower |
-| `cva@1.0.0-beta.8`               |   408,730 |      5.83x slower |
+| `clava@0.7.5`                    | 5,348,894 |             1.00x |
+| `tailwind-variants@4.1.0`        | 2,989,982 |      1.79x slower |
+| `cva@1.0.0-beta.12`              | 1,713,297 |      3.12x slower |
+| `tailwind-variants/lite@4.1.0`   | 1,456,542 |      3.67x slower |
+| `class-variance-authority@0.7.1` |   484,132 |     11.05x slower |
 
-The second group adds the same cross-variant conditions at the interaction and product layers. Clava expresses them with `refine`, and every other library with `compoundVariants`.
+Benchmark results vary by runtime and hardware, so treat them as a reproducible snapshot of this repository's composed-variant case rather than a universal ranking. Rows within a few percent of each other sit inside run-to-run noise, so their relative order is not meaningful.
 
-| Package                          |   Ops/sec | Relative to Clava |
-| -------------------------------- | --------: | ----------------: |
-| `clava@0.6.2`                    | 1,335,204 |             1.00x |
-| `tailwind-variants/lite@3.3.1`   |   568,960 |      2.35x slower |
-| `tailwind-variants@3.3.1`        |   563,659 |      2.37x slower |
-| `class-variance-authority@0.7.1` |   500,557 |      2.67x slower |
-| `cva@1.0.0-beta.8`               |   313,641 |      4.26x slower |
-
-Dividing one table by the other shows what each library charges for cross-variant conditions. `cva` charges the least at 1.30x, Clava sits at 1.79x, both `tailwind-variants` entry points are near 2.31x, and `class-variance-authority` charges the most at 3.74x. The exact ratios move by several percent between runs, so read the ordering rather than the digits, and reach for the group that matches your recipes rather than reading either table as the whole picture.
-
-Benchmark results vary by runtime and hardware, so treat them as a reproducible snapshot of this repository's composed-variant case rather than a universal ranking. Rows within a few percent of each other sit inside run-to-run noise, so their relative order is not meaningful. That covers the two `tailwind-variants` entry points, which land within a few percent in both groups and swap order between runs.
-
-Both groups resolve one fixed prop set on every iteration, so every package with an internal cache serves repeated calls from cache after warmup. Both `tailwind-variants` entry points cache the resolved result by variant props. `cva` and `class-variance-authority` have no such cache, so those rows recompute on every iteration. The Clava rows come from `clava@0.6.2`, before Clava cached its output, so they recompute on every iteration too.
+The benchmark resolves one fixed prop set on every iteration, so every package with an internal cache serves repeated calls from cache after warmup. Clava caches its whole output by prop values, so its row measures cache hits. Both `tailwind-variants` entry points cache the variant classes by variant props, but still do some work for compound variants and the `class` prop on every call. `cva` and `class-variance-authority` have no such cache, so those rows recompute on every iteration. For the cost of a Clava call that misses the cache and stores its result, see the `resolve recipe props with a new class each call` case in `pnpm bench`.
 
 ## API Summary
 
