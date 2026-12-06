@@ -194,8 +194,9 @@ const inheritedRefineExtend = cv({
 const refineProps = { size: "lg", disabled: true } as const;
 
 // Most cases pass the same props on every call, so after warmup they return a
-// cached result. A class array can't be part of a cache path, so the
-// "uncached" cases resolve the variants on every call.
+// cached result. Each of them has an "uncached" counterpart that passes a class
+// array, which can't be part of a cache path, so it resolves the variants on
+// every call.
 const uncachedClass = ["uncached"];
 const uncachedRefineProps = { ...refineProps, class: uncachedClass };
 
@@ -362,15 +363,45 @@ describe("cv", () => {
     }).run(options);
   });
 
+  test("resolve uncached extended function variant props", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended function variant props", () => {
+      consume(
+        toolbarButton({
+          size: "lg",
+          intent: "danger",
+          active: true,
+          class: uncachedClass,
+          style: { marginInlineStart: 4 },
+        }),
+      );
+    }).run(options);
+  });
+
   test("resolve extended props without refine", async ({ bench }) => {
     await bench("resolve extended props without refine", () => {
       consume(plainExtend(refineProps));
     }).run(options);
   });
 
+  test("resolve uncached extended props without refine", async ({ bench }) => {
+    await bench("resolve uncached extended props without refine", () => {
+      consume(plainExtend(uncachedRefineProps));
+    }).run(options);
+  });
+
   test("resolve extended props with inert refine", async ({ bench }) => {
     await bench("resolve extended props with inert refine", () => {
       consume(inertRefineExtend(refineProps));
+    }).run(options);
+  });
+
+  test("resolve uncached extended props with inert refine", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended props with inert refine", () => {
+      consume(inertRefineExtend(uncachedRefineProps));
     }).run(options);
   });
 
@@ -405,6 +436,14 @@ describe("cv", () => {
   test("resolve extended props with inherited refine", async ({ bench }) => {
     await bench("resolve extended props with inherited refine", () => {
       consume(inheritedRefineExtend(refineProps));
+    }).run(options);
+  });
+
+  test("resolve uncached extended props with inherited refine", async ({
+    bench,
+  }) => {
+    await bench("resolve uncached extended props with inherited refine", () => {
+      consume(inheritedRefineExtend(uncachedRefineProps));
     }).run(options);
   });
 
