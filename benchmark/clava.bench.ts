@@ -200,6 +200,35 @@ const refineProps = { size: "lg", disabled: true } as const;
 const uncachedClass = ["uncached"];
 const uncachedRefineProps = { ...refineProps, class: uncachedClass };
 
+// A component can pass all of its props to a recipe. `Object.assign`, like a
+// loop that copies props one key at a time, puts an object with about 20 keys
+// in V8 dictionary mode. This recipe is its own instance, because a call with
+// many keys changes how the recipe checks the props of its next calls.
+const manyPropsButton = cv(buttonConfig);
+const manyProps = Object.assign({}, {
+  id: "save",
+  type: "button",
+  name: "save",
+  value: "1",
+  title: "Save",
+  tabIndex: 0,
+  role: "button",
+  "aria-label": "Save",
+  "aria-describedby": "save-hint",
+  "aria-pressed": "false",
+  "data-testid": "save",
+  "data-state": "open",
+  onClick: () => {},
+  onFocus: () => {},
+  onBlur: () => {},
+  onKeyDown: () => {},
+  children: "Save",
+  size: "lg",
+  intent: "danger",
+  disabled: true,
+  className: "custom",
+} as const);
+
 const splitPropsInput = {
   id: "save",
   type: "button",
@@ -232,6 +261,12 @@ describe("cv", () => {
           style: { marginTop: 4 },
         }),
       );
+    }).run(options);
+  });
+
+  test("resolve recipe props with many other props", async ({ bench }) => {
+    await bench("resolve recipe props with many other props", () => {
+      consume(manyPropsButton(manyProps));
     }).run(options);
   });
 
