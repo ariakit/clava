@@ -172,10 +172,36 @@ interface ResultCacheNode<T> {
   // prototype chain, so the array has no holes, and reads check its length.
   next: (Map<unknown, ResultCacheNode<T>> | undefined)[] | undefined;
   result: T | undefined;
+  // A node that a prop step leads to keeps the node before it, and the index
+  // and value of that prop, so a call that misses after it can get the props
+  // that it read without reading them again. Other nodes keep `index` at -1.
+  parent: ResultCacheNode<T> | undefined;
+  index: number;
+  value: unknown;
 }
 
 function createResultCacheNode<T>(): ResultCacheNode<T> {
-  return { next: undefined, result: undefined };
+  return {
+    next: undefined,
+    result: undefined,
+    parent: undefined,
+    index: -1,
+    value: undefined,
+  };
+}
+
+/**
+ * Adds to `steps` the prop index and value of each prop step of the path that
+ * ends at `node`, in path order.
+ */
+function pushResultCachePathSteps<T>(
+  node: ResultCacheNode<T>,
+  steps: unknown[],
+) {
+  const parent = node.parent;
+  if (!parent) return;
+  pushResultCachePathSteps(parent, steps);
+  steps.push(node.index, node.value);
 }
 
 /**
@@ -274,6 +300,26 @@ function followResultCacheStyleSteps<T>(
   }
   return styleNode;
 }
+
+/**
+ * Returns whether each value in `steps`, which holds a prop index before each
+ * value, can be a step of a result cache path.
+ */
+function areCacheableResultSteps(steps: unknown[]) {
+  for (let i = 1; i < steps.length; i += 2) {
+    if (!isCacheableValue(steps[i])) return false;
+  }
+  return true;
+}
+
+// `Object.getOwnPropertyNames` costs more than a `hasOwn` check for each prop
+// when an object has many keys, and much more when the object is in V8
+// dictionary mode, such as an object that gets about 20 props in a loop.
+// After a call that passes more own keys than `MAX_MASKED_OWN_KEYS`, a recipe
+// checks the props of its next `HAS_OWN_CALLS_AFTER_MANY_KEYS` calls with
+// `hasOwn`, and then reads the own keys again.
+const MAX_MASKED_OWN_KEYS = 16;
+const HAS_OWN_CALLS_AFTER_MANY_KEYS = 64;
 
 // Prune shared recipes before compiling their parent's compute path. Keeping
 // the first path preserves its overrides and factory transform boundaries.
@@ -2259,15 +2305,77 @@ export function create(params: CreateParams = {}) {
       let resultCache = createResultCacheNode<ComputedResult>();
       let resultCacheSize = 0;
 
-      // Follows the cache path for the props that `getResult` read, so lookups
-      // and stores take the same steps. `steps` holds the index in
-      // `resultPropKeys` of each prop that takes a step, followed by its value.
-      // Returns `null` when a value can't be part of a path.
-      const followResultPath = (
-        steps: unknown[],
+      // `getResult` takes the own props of a call as a mask, with the bit
+      // `1 << i` for `resultPropKeys[i]` and the bit
+      // `1 << resultPropKeysLength` for `style`. Reading the own keys once
+      // costs less than a `hasOwn` check for each prop. A mask has 32 bits, so
+      // a recipe with more props uses `hasOwn`, and so do the calls after a
+      // call with many own keys.
+      const canMaskOwnProps = resultPropKeysLength < 32;
+      const styleBit = canMaskOwnProps ? 1 << resultPropKeysLength : 0;
+      // The bit of each prop, made on first use.
+      let ownPropBits: Map<string, number> | undefined;
+      let lastOwnKeys: readonly string[] = EMPTY_KEYS;
+      let lastOwnPropMask = 0;
+      let hasOwnCallsLeft = 0;
+
+      // Returns the mask of the own props of `props`, or `undefined` when the
+      // call checks its props with `hasOwn`. For an ordinary object, the own
+      // keys are the props that `hasOwn` finds, non-enumerable ones included.
+      // A Proxy gives them from its `ownKeys` trap.
+      const getOwnPropMask = (props: object) => {
+        const keys = Object.getOwnPropertyNames(props);
+        const keysLength = keys.length;
+        if (keysLength > MAX_MASKED_OWN_KEYS) {
+          hasOwnCallsLeft = HAS_OWN_CALLS_AFTER_MANY_KEYS;
+          return;
+        }
+        // Calls often pass the same keys as the previous call, in the same
+        // order. Comparing the keys costs less than a lookup for each key.
+        if (keysLength === lastOwnKeys.length) {
+          let i = 0;
+          while (i < keysLength && keys[i] === lastOwnKeys[i]) {
+            i++;
+          }
+          if (i === keysLength) {
+            return lastOwnPropMask;
+          }
+        }
+        if (!ownPropBits) {
+          ownPropBits = new Map();
+          for (let i = 0; i < resultPropKeysLength; i++) {
+            ownPropBits.set(resultPropKeys[i], 1 << i);
+          }
+          ownPropBits.set("style", styleBit);
+        }
+        let mask = 0;
+        for (let i = 0; i < keysLength; i++) {
+          mask |= ownPropBits.get(keys[i]) ?? 0;
+        }
+        lastOwnKeys = keys;
+        lastOwnPropMask = mask;
+        return mask;
+      };
+
+      // Follows the steps of `style`, which comes last in a path, from
+      // `children`, the children for its slot. With no children, it only checks
+      // the style. Returns `null` when the style can't be part of a path.
+      const followResultStyleSteps = (
+        children: Map<unknown, ResultCacheNode<ComputedResult>> | undefined,
         style: unknown,
         create: boolean,
       ) => {
+        // A style object skips the cache when a variant named `style` reads it.
+        if (hasStyleVariant && typeof style === "object" && style !== null) {
+          return null;
+        }
+        return followResultCacheStyleSteps(children, style, create);
+      };
+
+      // Adds the cache path for the props that `getResult` read, and returns
+      // the node at its end. Returns `null` when a style entry getter returns
+      // a value that can't be part of a path.
+      const createResultPath = (steps: unknown[], style: unknown) => {
         let node: ResultCacheNode<ComputedResult> | undefined = resultCache;
         // The first prop index that the next step can take, so the slot of the
         // next prop is the number of props that the path skips since its
@@ -2277,29 +2385,26 @@ export function create(params: CreateParams = {}) {
           // `getResult` puts a prop index before each value.
           const index = steps[i] as number;
           const value = steps[i + 1];
-          if (!isCacheableValue(value)) return null;
+          const parent = node;
           node = followResultCacheStep(
-            getResultCacheChildren(node, index - firstIndex, create),
+            getResultCacheChildren(node, index - firstIndex, true),
             value,
-            create,
+            true,
           );
+          if (node && !node.parent) {
+            node.parent = parent;
+            node.index = index;
+            node.value = value;
+          }
           firstIndex = index + 1;
         }
         if (style === undefined) {
           return node;
         }
-        // A style object skips the cache when a variant named `style` reads it.
-        if (hasStyleVariant && typeof style === "object" && style !== null) {
-          return null;
-        }
-        return followResultCacheStyleSteps(
-          getResultCacheChildren(
-            node,
-            resultPropKeysLength - firstIndex,
-            create,
-          ),
+        return followResultStyleSteps(
+          getResultCacheChildren(node, resultPropKeysLength - firstIndex, true),
           style,
-          create,
+          true,
         );
       };
 
@@ -2341,7 +2446,7 @@ export function create(params: CreateParams = {}) {
         // Counted before the path exists, so the nodes of a path that gets no
         // result still lead to a new cache.
         resultCacheSize++;
-        const node = followResultPath(steps, style, true);
+        const node = createResultPath(steps, style);
         // Only a style entry getter that returns a value that can't be cached
         // when read again can leave no node here.
         if (node) {
@@ -2354,25 +2459,89 @@ export function create(params: CreateParams = {}) {
         props: RecipeProps<MergedVariants> = EMPTY_DEFAULTS as RecipeProps<MergedVariants>,
       ) => {
         const propsRecord = props as Record<string, unknown>;
-        // Each prop is read once into `steps`, so an accessor prop can't make a
-        // result differ from the path that stores it. An own `undefined` prop
-        // resolves like a missing one, so it takes no step.
-        const steps: unknown[] = [];
+        // Each prop is read once, so an accessor prop can't make a result
+        // differ from the path that stores it. The loop follows the cache path
+        // while it reads the props, so a hit makes no `steps`. After a miss, it
+        // collects the props that it read into `steps`. An own `undefined`
+        // prop resolves like a missing one, so it takes no step.
+        let node = resultCache;
+        let firstIndex = 0;
+        let steps: unknown[] | undefined;
+        let ownPropMask: number | undefined;
+        if (hasOwnCallsLeft > 0) {
+          hasOwnCallsLeft--;
+        } else if (canMaskOwnProps) {
+          ownPropMask = getOwnPropMask(propsRecord);
+        }
         for (let i = 0; i < resultPropKeysLength; i++) {
           const name = resultPropKeys[i];
-          if (!hasOwn(propsRecord, name)) continue;
+          const isOwn =
+            ownPropMask === undefined
+              ? hasOwn(propsRecord, name)
+              : (ownPropMask & (1 << i)) !== 0;
+          if (!isOwn) continue;
           const value = propsRecord[name];
           if (value === undefined) continue;
+          if (steps) {
+            steps.push(i, value);
+            continue;
+          }
+          const child = isCacheableValue(value)
+            ? followResultCacheStep(
+                getResultCacheChildren(node, i - firstIndex, false),
+                value,
+                false,
+              )
+            : undefined;
+          if (child) {
+            node = child;
+            firstIndex = i + 1;
+            continue;
+          }
+          // The nodes of the path keep the props that the loop read before.
+          steps = [];
+          pushResultCachePathSteps(node, steps);
           steps.push(i, value);
         }
-        const style = hasOwn(propsRecord, "style")
-          ? propsRecord.style
-          : undefined;
-        const node = followResultPath(steps, style, false);
-        if (node === null) {
+        const hasStyle =
+          ownPropMask === undefined
+            ? hasOwn(propsRecord, "style")
+            : (ownPropMask & styleBit) !== 0;
+        const style = hasStyle ? propsRecord.style : undefined;
+        if (steps) {
+          // Checking the steps first reads the entries of a style object only
+          // when the other props can be cached, so a call that another prop
+          // keeps out of the cache reads them once.
+          const canCache =
+            areCacheableResultSteps(steps) &&
+            followResultStyleSteps(undefined, style, false) !== null;
+          if (canCache) {
+            return storeResult(steps, style);
+          }
           return computeResult(getResultProps(steps, style));
         }
-        return node?.result ?? storeResult(steps, style);
+        const end =
+          style === undefined
+            ? node
+            : followResultStyleSteps(
+                getResultCacheChildren(
+                  node,
+                  resultPropKeysLength - firstIndex,
+                  false,
+                ),
+                style,
+                false,
+              );
+        const result = end?.result;
+        if (result) {
+          return result;
+        }
+        steps = [];
+        pushResultCachePathSteps(node, steps);
+        if (end === null) {
+          return computeResult(getResultProps(steps, style));
+        }
+        return storeResult(steps, style);
       };
 
       // Returns a style that the caller can change. Cached results are shared,

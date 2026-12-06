@@ -266,6 +266,49 @@ for (const config of Object.values(CONFIGS)) {
       expect(getStyle).not.toHaveBeenCalled();
     });
 
+    test("an accessor prop is read once when a later prop misses the cache", () => {
+      const { recipe } = createRecipe();
+      recipe({ size: "lg" });
+      const get = vi.fn(() => "lg");
+      // `size` comes before `tone`, so the call finds `size` in the cache
+      // before `tone` misses.
+      const props = Object.defineProperty({ tone: "soft" } as const, "size", {
+        enumerable: true,
+        get,
+      });
+      expect(getStyleClass(recipe(props))).toEqual({
+        class: cls("base soft size-lg"),
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    test("-0 keeps its sign when a later prop misses the cache", () => {
+      const recipe = getModeRecipe(
+        mode,
+        createCV({ variants: { sign, size: { lg: "lg" } } }),
+      );
+      recipe({ sign: -0 });
+      const props = recipe({ sign: -0, size: "lg" });
+      expect(getStyleClass(props)).toEqual({ class: cls("lg negative") });
+    });
+
+    test("a non-enumerable own prop is read", () => {
+      const { recipe, size } = createRecipe();
+      const props = Object.defineProperties(
+        {},
+        {
+          size: { value: "lg" },
+          className: { value: "custom" },
+          style: { value: { color: "red" } },
+        },
+      );
+      const expected = { class: cls("base size-lg custom"), color: "red" };
+      expect(getStyleClass(recipe(props))).toEqual(expected);
+      // The second call reads the cached result.
+      expect(getStyleClass(recipe(props))).toEqual(expected);
+      expect(size).toHaveBeenCalledTimes(1);
+    });
+
     test("an accessor prop that returns undefined is read once per call", () => {
       const { recipe } = createRecipe();
       const get = vi.fn(() => undefined);
@@ -303,6 +346,18 @@ describe("variant names", () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
+  test("a variant named style receives the style object after a miss", () => {
+    const style = vi.fn((value: { color?: string }) =>
+      value.color === "red" ? "red" : "other",
+    );
+    const recipe = cv({ variants: { style, size: { lg: "lg" } } });
+    // `size` misses the cache first, and the callback still receives the
+    // object itself, with its non-enumerable entry.
+    const value = Object.defineProperty({}, "color", { value: "red" });
+    expect(recipe({ size: "lg", style: value }).class).toBe("lg red");
+    expect(style.mock.lastCall?.[0]).toBe(value);
+  });
+
   test("a variant named style receives the style object", () => {
     const style = vi.fn((value: { color?: string }) =>
       value.color === "red" ? "red" : "other",
@@ -317,6 +372,89 @@ describe("variant names", () => {
     const blue = Object.defineProperty({}, "color", { value: "blue" });
     expect(recipe({ style: blue }).class).toBe("other");
     expect(style.mock.lastCall?.[0]).toBe(blue);
+  });
+});
+
+describe("props with many keys", () => {
+  test("calls after a call with many own keys read only own props", () => {
+    const transformClass = vi.fn((className: string) => className);
+    const recipe = create({ transformClass }).cv({
+      variants: { size: { lg: "lg" }, tone: { loud: "loud" } },
+    });
+    // More own keys than a recipe takes as a mask, so this call and the next
+    // ones check each prop with `hasOwn`.
+    const many = { size: "lg" } as const;
+    for (let i = 0; i < 20; i++) {
+      Object.defineProperty(many, `data-${i}`, {
+        value: "x",
+        enumerable: true,
+      });
+    }
+    expect(recipe(many).class).toBe("lg");
+    const props: { className: string } = Object.create({
+      tone: "loud",
+      style: { color: "red" },
+    });
+    Object.defineProperty(props, "size", { value: "lg" });
+    props.className = "custom";
+    const expected = { class: "lg custom", style: {} };
+    expect(recipe(props)).toEqual(expected);
+    expect(recipe(props)).toEqual(expected);
+    // The last call reads the cached result.
+    expect(transformClass).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("recipes with many props", () => {
+  // A recipe reads its own props as a 32-bit mask, with a bit for each
+  // variant, class, className, and style. 29 variants fill the mask, and 30
+  // need more bits than it has.
+  for (const count of [29, 30]) {
+    test(`${count} variants read own props and ignore inherited ones`, () => {
+      const variants: Record<`v${number}`, { on: string }> = {};
+      for (let i = 0; i < count; i++) {
+        variants[`v${i}`] = { on: `v${i}` };
+      }
+      const transformClass = vi.fn((className: string) => className);
+      const recipe = create({ transformClass }).cv({ variants });
+      const last = `v${count - 1}`;
+      const props: { className: string; style: { color: string } } =
+        Object.create({ v0: "on" });
+      Object.defineProperty(props, last, { value: "on" });
+      props.className = "custom";
+      props.style = { color: "red" };
+      const expected = { class: `${last} custom`, style: { color: "red" } };
+      expect(recipe(props)).toEqual(expected);
+      expect(recipe(props)).toEqual(expected);
+      // The second call reads the cached result.
+      expect(transformClass).toHaveBeenCalledTimes(1);
+    });
+  }
+});
+
+describe("calls that skip the cache", () => {
+  test("don't fill the cache", () => {
+    const transformClass = vi.fn((className: string) => className);
+    const recipe = create({ transformClass }).cv({
+      variants: { size: { lg: "lg" } },
+    });
+    recipe({ size: "lg" });
+    // As many calls as a full cache holds, so a cache that kept them would
+    // start over and drop the first call.
+    for (let i = 0; i < 500; i++) {
+      recipe({ size: "lg", class: ["a"] });
+    }
+    transformClass.mockClear();
+    recipe({ size: "lg" });
+    expect(transformClass).not.toHaveBeenCalled();
+  });
+
+  test("read style entries once when another prop skips the cache", () => {
+    const recipe = cv({ variants: { size: { lg: "lg" } } });
+    const get = vi.fn(() => "red");
+    const style = Object.defineProperty({}, "color", { enumerable: true, get });
+    recipe({ size: "lg", class: ["a"], style });
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });
 
