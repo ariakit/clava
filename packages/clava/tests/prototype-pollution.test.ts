@@ -2,10 +2,14 @@ import { afterEach, expect, test } from "vitest";
 import { create, cv } from "../src/index.ts";
 
 const proto = Object.prototype as Record<string, unknown>;
+const arrayProto: Record<number, unknown> = Array.prototype;
 
 afterEach(() => {
   for (const key of Object.keys(proto)) {
     delete proto[key];
+  }
+  for (const key of Object.keys(arrayProto)) {
+    delete arrayProto[Number(key)];
   }
 });
 
@@ -178,6 +182,65 @@ test("render ignores a style object inherited from Object.prototype", () => {
   expect(recipe({})).toEqual({ class: "button", style: {} });
   // The second call reads the cached result.
   expect(recipe({})).toEqual({ class: "button", style: {} });
+});
+
+// Array index keys can be inherited too, from Object.prototype or
+// Array.prototype.
+test("render ignores index keys inherited from Object.prototype", () => {
+  proto[0] = "polluted-0";
+  proto[1] = "polluted-1";
+  const recipe = cv({
+    class: "button",
+    variants: { size: { sm: "sm", lg: "lg" } },
+    defaultVariants: { size: "sm" },
+  });
+  expect(recipe({})).toEqual({ class: "button sm", style: {} });
+  expect(recipe({ size: "lg" })).toEqual({ class: "button lg", style: {} });
+  expect(recipe({ className: "custom" })).toEqual({
+    class: "button sm custom",
+    style: {},
+  });
+});
+
+test("render ignores index keys inherited from Array.prototype", () => {
+  arrayProto[0] = "polluted-0";
+  arrayProto[1] = "polluted-1";
+  const recipe = cv({
+    class: "button",
+    variants: { size: { sm: "sm", lg: "lg" } },
+  });
+  expect(recipe({ size: "lg" })).toEqual({ class: "button lg", style: {} });
+  expect(recipe({ size: "lg" })).toEqual({ class: "button lg", style: {} });
+});
+
+test("a cached recipe ignores an index key inherited before a stored index", () => {
+  const recipe = cv({
+    class: "button",
+    variants: { size: { sm: "sm", lg: "lg" }, tone: { soft: "soft" } },
+  });
+  // Stores a path whose first step is the second prop index.
+  recipe({ tone: "soft" });
+  proto[0] = "polluted-0";
+  expect(recipe({ size: "lg" })).toEqual({ class: "button lg", style: {} });
+});
+
+test("a cached recipe ignores index keys inherited later", () => {
+  const recipe = cv({
+    class: "button",
+    variants: { size: { sm: "sm", lg: "lg" }, tone: { soft: "soft" } },
+  });
+  // Stores a path that takes a step for the first prop index only.
+  recipe({ size: "lg" });
+  proto[1] = "polluted-1";
+  proto[2] = "polluted-2";
+  expect(recipe({ tone: "soft" })).toEqual({
+    class: "button soft",
+    style: {},
+  });
+  expect(recipe({ size: "lg", tone: "soft" })).toEqual({
+    class: "button lg soft",
+    style: {},
+  });
 });
 
 test("a class-only variant value does not inherit a style", () => {
