@@ -747,23 +747,23 @@ The first group composes three layers with no cross-variant conditions. `class-v
 
 | Package                          |   Ops/sec | Relative to Clava |
 | -------------------------------- | --------: | ----------------: |
-| `tailwind-variants@4.1.0`        | 6,473,290 |      1.67x faster |
-| `clava@0.7.5`                    | 3,870,565 |             1.00x |
-| `cva@1.0.0-beta.12`              | 2,624,841 |      1.47x slower |
-| `class-variance-authority@0.7.1` | 2,474,612 |      1.56x slower |
-| `tailwind-variants/lite@4.1.0`   | 2,110,263 |      1.83x slower |
+| `tailwind-variants@4.1.0`        | 6,399,444 |      1.33x faster |
+| `clava@0.7.5`                    | 4,817,995 |             1.00x |
+| `cva@1.0.0-beta.12`              | 2,633,368 |      1.83x slower |
+| `class-variance-authority@0.7.1` | 2,493,074 |      1.93x slower |
+| `tailwind-variants/lite@4.1.0`   | 2,069,404 |      2.33x slower |
 
 The second group adds the same cross-variant conditions at the interaction and product layers. Clava expresses them with `refine`, and every other library with `compoundVariants`.
 
 | Package                          |   Ops/sec | Relative to Clava |
 | -------------------------------- | --------: | ----------------: |
-| `clava@0.7.5`                    | 3,543,559 |             1.00x |
-| `tailwind-variants@4.1.0`        | 2,981,390 |      1.19x slower |
-| `cva@1.0.0-beta.12`              | 1,661,063 |      2.13x slower |
-| `tailwind-variants/lite@4.1.0`   | 1,397,560 |      2.54x slower |
-| `class-variance-authority@0.7.1` |   470,860 |      7.53x slower |
+| `clava@0.7.5`                    | 4,505,106 |             1.00x |
+| `tailwind-variants@4.1.0`        | 2,976,412 |      1.51x slower |
+| `cva@1.0.0-beta.12`              | 1,688,292 |      2.67x slower |
+| `tailwind-variants/lite@4.1.0`   | 1,438,743 |      3.13x slower |
+| `class-variance-authority@0.7.1` |   482,855 |      9.33x slower |
 
-Dividing one table by the other shows how much a repeated call slows down when the recipes add cross-variant conditions. `cva` and `class-variance-authority` recompute every call, so their ratios, 1.58x and 5.26x, are the cost of evaluating the conditions. Clava and both `tailwind-variants` entry points serve these calls from cache, so their ratios measure the cache-hit path instead. Clava's cached result already includes the output of `refine`, so its calls slow down only 1.09x. Both `tailwind-variants` entry points still compare their compound variants on every call, and their ratios are 1.51x for `tailwind-variants/lite` and 2.17x for `tailwind-variants`. For what `refine` costs when Clava runs it, compare the `resolve uncached recipe props` and `resolve uncached refined recipe props` cases in `pnpm bench`.
+Dividing one table by the other shows how much a repeated call slows down when the recipes add cross-variant conditions. `cva` and `class-variance-authority` recompute every call, so their ratios, 1.56x and 5.16x, are the cost of evaluating the conditions. Clava and both `tailwind-variants` entry points serve these calls from cache, so their ratios measure the cache-hit path instead. Clava's cached result already includes the output of `refine`, so its calls slow down only 1.07x. Both `tailwind-variants` entry points still compare their compound variants on every call, and their ratios are 1.44x for `tailwind-variants/lite` and 2.15x for `tailwind-variants`. For what `refine` costs when Clava runs it, compare the `resolve uncached recipe props` and `resolve uncached refined recipe props` cases in `pnpm bench`.
 
 The exact ratios move by several percent between runs, so read the ordering rather than the digits, and reach for the group that matches your recipes rather than reading either table as the whole picture.
 
