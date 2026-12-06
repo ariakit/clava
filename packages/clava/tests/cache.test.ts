@@ -110,12 +110,75 @@ for (const config of Object.values(CONFIGS)) {
       expect(getStyleClass(nullSize)).toEqual({ class: cls("base size-null") });
     });
 
+    test("an own undefined variant reads the result of a missing one", () => {
+      const tone = vi.fn(() => "loud" as const);
+      const recipe = getModeRecipe(
+        mode,
+        createCV({
+          variants: {
+            size: { sm: "sm", lg: "lg" },
+            tone: { soft: "soft", loud: "loud" },
+          },
+          defaultVariants: { tone },
+          refine: ({ variants }) =>
+            variants.tone === "loud" ? "refined" : null,
+        }),
+      );
+      const missing = recipe({ size: "lg" });
+      const calls = tone.mock.calls.length;
+      const own = recipe({ size: "lg", tone: undefined });
+      // The computed default doesn't run again, because the second call reads
+      // the cached result.
+      expect(tone).toHaveBeenCalledTimes(calls);
+      expect(getStyleClass(own)).toEqual(getStyleClass(missing));
+      expect(getStyleClass(own)).toEqual({ class: cls("lg loud refined") });
+    });
+
+    test("an own undefined class, className, or style reads the cached result", () => {
+      const { recipe, size } = createRecipe();
+      const missing = recipe({ size: "lg" });
+      const own = recipe({
+        size: "lg",
+        class: undefined,
+        className: undefined,
+        style: undefined,
+      });
+      expect(size).toHaveBeenCalledTimes(1);
+      expect(getStyleClass(own)).toEqual(getStyleClass(missing));
+      expect(getStyleClass(own)).toEqual({ class: cls("base size-lg") });
+    });
+
     test("-0 and 0 resolve separately", () => {
       const recipe = getModeRecipe(mode, createCV({ variants: { sign } }));
       const zero = recipe({ sign: 0 });
       const negativeZero = recipe({ sign: -0 });
       expect(getStyleClass(zero)).toEqual({ class: cls("positive") });
       expect(getStyleClass(negativeZero)).toEqual({ class: cls("negative") });
+    });
+
+    test("a style string and a variant with the same value resolve separately", () => {
+      const { recipe } = createRecipe();
+      recipe({ size: "color: red" });
+      const style = recipe({ style: "color: red" });
+      expect(getStyleClass(style)).toEqual({
+        class: cls("base"),
+        color: "red",
+      });
+    });
+
+    test("a style string and a className with the same value resolve separately", () => {
+      const { recipe } = createRecipe();
+      // className is the last prop before style, so these paths take
+      // neighboring slots.
+      recipe({ className: "color: red" });
+      recipe({ size: "lg", className: "color: red" });
+      const root = recipe({ style: "color: red" });
+      const style = recipe({ size: "lg", style: "color: red" });
+      expect(getStyleClass(root)).toEqual({ class: cls("base"), color: "red" });
+      expect(getStyleClass(style)).toEqual({
+        class: cls("base size-lg"),
+        color: "red",
+      });
     });
 
     test("style objects with different entry names resolve separately", () => {
@@ -130,8 +193,10 @@ for (const config of Object.values(CONFIGS)) {
 
     test("a class value that is not a primitive skips the cache", () => {
       const { recipe, size } = createRecipe();
-      const first = recipe({ size: "lg", class: ["a", "b"] });
-      const second = recipe({ size: "lg", class: ["a", "b"] });
+      // The same array, so a cache keyed by the array would hit.
+      const classes = ["a", "b"];
+      const first = recipe({ size: "lg", class: classes });
+      const second = recipe({ size: "lg", class: classes });
       expect(size).toHaveBeenCalledTimes(2);
       expect(getStyleClass(second)).toEqual({ class: cls("base size-lg a b") });
       expect(getStyleClass(second)).toEqual(getStyleClass(first));
@@ -176,6 +241,39 @@ for (const config of Object.values(CONFIGS)) {
         get,
       });
       recipe(props);
+      expect(get).toHaveBeenCalledTimes(1);
+      recipe(props);
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    test("an inherited accessor prop is not read", () => {
+      const { recipe } = createRecipe();
+      const getSize = vi.fn(() => "lg");
+      const getStyle = vi.fn(() => ({ color: "red" }));
+      const props = Object.create(
+        Object.defineProperties(
+          {},
+          {
+            size: { enumerable: true, get: getSize },
+            style: { enumerable: true, get: getStyle },
+          },
+        ),
+      );
+      expect(getStyleClass(recipe(props))).toEqual({ class: cls("base") });
+      // The second call reads the cached result.
+      expect(getStyleClass(recipe(props))).toEqual({ class: cls("base") });
+      expect(getSize).not.toHaveBeenCalled();
+      expect(getStyle).not.toHaveBeenCalled();
+    });
+
+    test("an accessor prop that returns undefined is read once per call", () => {
+      const { recipe } = createRecipe();
+      const get = vi.fn(() => undefined);
+      const props = Object.defineProperty({}, "size", {
+        enumerable: true,
+        get,
+      });
+      expect(getStyleClass(recipe(props))).toEqual({ class: cls("base") });
       expect(get).toHaveBeenCalledTimes(1);
       recipe(props);
       expect(get).toHaveBeenCalledTimes(2);
