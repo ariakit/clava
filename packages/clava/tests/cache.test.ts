@@ -166,6 +166,21 @@ for (const config of Object.values(CONFIGS)) {
       });
     });
 
+    test("a style string and a className with the same value resolve separately", () => {
+      const { recipe } = createRecipe();
+      // className is the last prop before style, so these paths take
+      // neighboring slots.
+      recipe({ className: "color: red" });
+      recipe({ size: "lg", className: "color: red" });
+      const root = recipe({ style: "color: red" });
+      const style = recipe({ size: "lg", style: "color: red" });
+      expect(getStyleClass(root)).toEqual({ class: cls("base"), color: "red" });
+      expect(getStyleClass(style)).toEqual({
+        class: cls("base size-lg"),
+        color: "red",
+      });
+    });
+
     test("style objects with different entry names resolve separately", () => {
       const { recipe } = createRecipe();
       recipe({ style: { color: "red" } });

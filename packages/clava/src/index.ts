@@ -165,8 +165,10 @@ const STYLE_OBJECT_STEP = Symbol("style object");
  * at the end of the path holds the result.
  */
 interface ResultCacheNode<T> {
-  // The children of this node, by the index of the next prop in a path, and
-  // then by its value. A hole or an index past the end would read from the
+  // The children of this node, by slot and then by value. The slot of the
+  // next prop in a path is the number of props that the path skips between
+  // this node and that prop, so a path pads at most one slot for each prop
+  // that it skips. A hole or a slot past the end would read from the
   // prototype chain, so the array has no holes, and reads check its length.
   next: (Map<unknown, ResultCacheNode<T>> | undefined)[] | undefined;
   result: T | undefined;
@@ -190,18 +192,17 @@ function isCacheableValue(value: unknown) {
 }
 
 /**
- * Returns the children of `node` for the prop at `index`, by the prop value, or
- * `undefined` when there are none. When `create` is true, adds them when they
- * are missing.
+ * Returns the children of `node` at `slot`, by value, or `undefined` when there
+ * are none. When `create` is true, adds them when they are missing.
  */
 function getResultCacheChildren<T>(
   node: ResultCacheNode<T> | undefined,
-  index: number,
+  slot: number,
   create: boolean,
 ) {
   if (!node) return;
   let next = node.next;
-  let children = next && index < next.length ? next[index] : undefined;
+  let children = next && slot < next.length ? next[slot] : undefined;
   if (children || !create) {
     return children;
   }
@@ -210,10 +211,10 @@ function getResultCacheChildren<T>(
     next = [];
     node.next = next;
   }
-  while (next.length < index) {
+  while (next.length < slot) {
     next.push(undefined);
   }
-  next[index] = children;
+  next[slot] = children;
   return children;
 }
 
@@ -240,11 +241,11 @@ function followResultCacheStep<T>(
 
 /**
  * Follows the result cache steps for the `style` prop, which comes last in a
- * path, from `children`, the children for its index. A primitive style is one
+ * path, from `children`, the children for its slot. A primitive style is one
  * step. A style object is a step for `STYLE_OBJECT_STEP`, and then two steps
  * for each entry, its name and value, in the same order as
  * `htmlObjStyleToStyleValue` reads them. Only entries follow that step, so they
- * all use index 0. Returns `null` when the value can't be part of a path.
+ * all use slot 0. Returns `null` when the value can't be part of a path.
  */
 function followResultCacheStyleSteps<T>(
   children: Map<unknown, ResultCacheNode<T>> | undefined,
@@ -2268,16 +2269,21 @@ export function create(params: CreateParams = {}) {
         create: boolean,
       ) => {
         let node: ResultCacheNode<ComputedResult> | undefined = resultCache;
+        // The first prop index that the next step can take, so the slot of the
+        // next prop is the number of props that the path skips since its
+        // previous prop.
+        let firstIndex = 0;
         for (let i = 0; i < steps.length; i += 2) {
           // `getResult` puts a prop index before each value.
           const index = steps[i] as number;
           const value = steps[i + 1];
           if (!isCacheableValue(value)) return null;
           node = followResultCacheStep(
-            getResultCacheChildren(node, index, create),
+            getResultCacheChildren(node, index - firstIndex, create),
             value,
             create,
           );
+          firstIndex = index + 1;
         }
         if (style === undefined) {
           return node;
@@ -2287,14 +2293,19 @@ export function create(params: CreateParams = {}) {
           return null;
         }
         return followResultCacheStyleSteps(
-          getResultCacheChildren(node, resultPropKeysLength, create),
+          getResultCacheChildren(
+            node,
+            resultPropKeysLength - firstIndex,
+            create,
+          ),
           style,
           create,
         );
       };
 
       // Returns the props that `computeResult` resolves for the props that
-      // `getResult` read. Only a call that misses or skips the cache needs them.
+      // `getResult` read. Only a call that misses or skips the cache needs
+      // them.
       const getResultProps = (steps: unknown[], style: unknown) => {
         const props: Record<string, unknown> = {};
         for (let i = 0; i < steps.length; i += 2) {
