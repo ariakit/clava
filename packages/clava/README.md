@@ -767,7 +767,7 @@ Dividing one table by the other shows what each library charges for cross-varian
 
 Benchmark results vary by runtime and hardware, so treat them as a reproducible snapshot of this repository's composed-variant case rather than a universal ranking. Rows within a few percent of each other sit inside run-to-run noise, so their relative order is not meaningful. The closest pair is `cva` and `class-variance-authority` in the first group, about 6% apart.
 
-Both groups resolve one fixed prop set on every iteration, so every package with an internal cache serves repeated calls from cache after warmup. Clava caches its whole output by prop values, so its rows measure cache hits. Both `tailwind-variants` entry points cache the variant classes by variant props, but still do some work for compound variants and the `class` prop on every call. `cva` and `class-variance-authority` have no such cache, so those rows recompute on every iteration. For the cost of a Clava call that misses the cache, see the uncached cases in `pnpm bench`.
+Both groups resolve one fixed prop set on every iteration, so every package with an internal cache serves repeated calls from cache after warmup. Clava caches its whole output by prop values, so its rows measure cache hits. Both `tailwind-variants` entry points cache the variant classes by variant props, but still do some work for compound variants and the `class` prop on every call. `cva` and `class-variance-authority` have no such cache, so those rows recompute on every iteration. For the cost of a Clava call that misses the cache and stores its result, see the `resolve recipe props with a new class each call` case in `pnpm bench`.
 
 ## API Summary
 
