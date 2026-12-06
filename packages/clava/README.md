@@ -763,7 +763,9 @@ The second group adds the same cross-variant conditions at the interaction and p
 | `tailwind-variants/lite@4.1.0`   | 1,397,560 |      2.54x slower |
 | `class-variance-authority@0.7.1` |   470,860 |      7.53x slower |
 
-Dividing one table by the other shows what each library charges for cross-variant conditions. Clava charges the least at 1.09x, because a cached call does not run `refine` again. `tailwind-variants/lite` and `cva` sit near 1.5x, the full `tailwind-variants` entry point charges 2.17x, and `class-variance-authority` charges the most at 5.26x. The exact ratios move by several percent between runs, so read the ordering rather than the digits, and reach for the group that matches your recipes rather than reading either table as the whole picture.
+Dividing one table by the other shows how much a repeated call slows down when the recipes add cross-variant conditions. `cva` and `class-variance-authority` recompute every call, so their ratios, 1.58x and 5.26x, are the cost of evaluating the conditions. Clava and both `tailwind-variants` entry points serve these calls from cache, so their ratios measure the cache-hit path instead. Clava's cached result already includes the output of `refine`, so its calls slow down only 1.09x. Both `tailwind-variants` entry points still compare their compound variants on every call, and their ratios are 1.51x for `tailwind-variants/lite` and 2.17x for `tailwind-variants`. For what `refine` costs when Clava runs it, compare the `resolve uncached recipe props` and `resolve uncached refined recipe props` cases in `pnpm bench`.
+
+The exact ratios move by several percent between runs, so read the ordering rather than the digits, and reach for the group that matches your recipes rather than reading either table as the whole picture.
 
 Benchmark results vary by runtime and hardware, so treat them as a reproducible snapshot of this repository's composed-variant case rather than a universal ranking. Rows within a few percent of each other sit inside run-to-run noise, so their relative order is not meaningful. The closest pair is `cva` and `class-variance-authority` in the first group, about 6% apart.
 
