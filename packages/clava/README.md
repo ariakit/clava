@@ -130,6 +130,8 @@ button.variantKeys;
 
 `propKeys` includes style props plus variant props for that mode. `variantKeys` includes only variant props.
 
+Recipes cache their output by prop values. When the variant props, `class`, `className`, and `style` hold only strings, numbers, booleans, `null`, or `undefined`, or `style` is an object of those values, a later call with the same values returns the cached output without running [function variants](#function-variants), computed `defaultVariants`, [`refine`](#refine) callbacks, or the [`transformClass`](#create-and-cx) option again. Keep these functions free of side effects, and make their result depend only on their arguments. If one of them reads a value that can change, such as a theme setting, pass that value as a variant prop instead. Each call still returns a new object, so changing a returned style does not change later results.
+
 ## Classes And Styles
 
 `class` values are passed through `clsx`, so strings, arrays, nested arrays, and falsy values work the same way they do in `clsx`.
@@ -765,7 +767,7 @@ Dividing one table by the other shows what each library charges for cross-varian
 
 Benchmark results vary by runtime and hardware, so treat them as a reproducible snapshot of this repository's composed-variant case rather than a universal ranking. Rows within a few percent of each other sit inside run-to-run noise, so their relative order is not meaningful. That covers the two `tailwind-variants` entry points, which land within a few percent in both groups and swap order between runs.
 
-Both groups resolve one fixed prop set on every iteration, so every package with an internal cache serves repeated calls from cache after warmup. Both `tailwind-variants` entry points cache the resolved result by variant props. Clava, `cva`, and `class-variance-authority` have no such cache, so those rows recompute on every iteration.
+Both groups resolve one fixed prop set on every iteration, so every package with an internal cache serves repeated calls from cache after warmup. Both `tailwind-variants` entry points cache the resolved result by variant props. `cva` and `class-variance-authority` have no such cache, so those rows recompute on every iteration. The Clava rows come from `clava@0.6.2`, before Clava cached its output, so they recompute on every iteration too.
 
 ## API Summary
 
