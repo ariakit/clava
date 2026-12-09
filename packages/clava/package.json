@@ -51,13 +51,13 @@
     "csstype": "^3.0.0"
   },
   "devDependencies": {
-    "@solidjs/web": "2.0.4",
+    "@solidjs/web": "2.0.5",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "rolldown": "1.4.0",
     "rolldown-plugin-dts": "0.30.4",
     "scripts": "workspace:*",
-    "solid-js": "2.0.4",
+    "solid-js": "2.0.5",
     "test-utils": "workspace:*",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vite": "8.4.1",
