@@ -13,12 +13,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import ts from "@typescript/typescript6";
 import {
   createBundleSizeBuildConfig,
   stripBundleRegionComments,
 } from "scripts/src/bundle-size.ts";
 import { withPackageBuildLock } from "test-utils/build-lock";
-import ts from "typescript";
 import { build } from "vite";
 import { expect, test } from "vitest";
 
@@ -102,7 +102,7 @@ async function emitDeclarations(compiler: string, source: string) {
         files: ["consumer.ts"],
       }),
     );
-    const bin = join(root, "../../node_modules/.bin", compiler);
+    const bin = join(root, "node_modules/.bin", compiler);
     const result = await exec(bin, ["-p", tempDir, "--pretty", "false"]).catch(
       // tsc reports diagnostics to stdout and exits with a numeric code. Any
       // other error, such as a missing binary, must not read as no diagnostics.

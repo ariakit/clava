@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { afterEach, describe, expect, test } from "vitest";
 
 const testDir = dirname(fileURLToPath(import.meta.url));
@@ -107,6 +107,9 @@ function createLanguageServiceFixture(
     join(fixtureSourceDir, "utils.ts"),
   ];
 
+  // TODO: Migrate these tests and build.test.ts to TypeScript 7 and remove
+  // TypeScript 6 once the API supports definitions, rename, and quick info.
+  // https://github.com/microsoft/TypeScript/pull/65815
   const host = createLanguageServiceHost(scriptFileNames, tempDir, options);
   const service = ts.createLanguageService(host);
 
